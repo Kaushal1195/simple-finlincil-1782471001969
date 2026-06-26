@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: financial-db
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_NAME:-financial_db}
+      POSTGRES_USER: ${DB_USER:-user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
+    ports:
+      - "5432:5432" # Expose for local development/tools
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-user} -d ${DB_NAME:-financial_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: financial-backend
+    restart: always
+    ports:
+      - "5000:5000"
+    environment:
+      PORT: 5000
+      DATABASE_URL: postgresql://${DB_USER:-user}:${DB_PASSWORD:-password}@db:5432/${DB_NAME:-financial_db}
+      JWT_SECRET: ${JWT_SECRET:-supersecretjwtkey} # IMPORTANT: Change this to a strong, random secret in production
+      # Add any other backend environment variables here
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app # Mount for live reloading during development (optional)
+      - /app/node_modules # Exclude node_modules from host mount
+    command: sh -c "node migrate.js && npm start" # Run migrations then start the server
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: financial-frontend
+    restart: always
+    ports:
+      - "3000:80" # Expose frontend on port 3000
+    environment:
+      VITE_API_URL: http://localhost:5000/api # Adjust for production deployment
+      # When running in Docker Compose, frontend can access backend via its service name
+      # For local browser access, it needs the host's exposed port.
+      # This VITE_API_URL will be baked into the frontend build.
+      # For local development with `npm run dev` outside Docker, you'd set this in a .env file.
+    depends_on:
+      backend:
+        condition: service_started # Frontend only needs backend to be running, not necessarily healthy for initial load
+    volumes:
+      - ./frontend:/app # Mount for live reloading during development (optional)
+      - /app/node_modules # Exclude node_modules from host mount
+
+volumes:
+  db_data:
